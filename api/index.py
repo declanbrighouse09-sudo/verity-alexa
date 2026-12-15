@@ -1,8 +1,8 @@
 import os
 import re
 import io
+import uuid
 import wave
-import base64
 import requests
 import lameenc
 from flask import Flask, request, jsonify
@@ -16,31 +16,9 @@ COHERE_API_KEY = "Ag3UU8RdfEnnplBjjqhuLZnMHkiu3iAu6YcIN2dh"
 COHERE_URL = "".join(["https://", "api.", "cohere.", "com/v2/chat"])
 FISH_URL = "".join(["https://", "api.", "fish.", "audio/v1/tts"])
 
-def generate_verity_response(user_text, host_url):
-    ai_res = requests.post(
-        COHERE_URL,
-        headers={
-            "Authorization": f"Bearer {COHERE_API_KEY}",
-            "Content-Type": "application/json"
-        },
-        json={
-            "model": "command-a-03-2025",
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "You are Verity, the cheerful yet eerie yellow smiley-face AI entity. Reply in 1 very short sentence (under 12 words) with plain words only and no emojis."
-                },
-                {"role": "user", "content": user_text}
-            ]
-        },
-        timeout=4
-    )
-    if ai_res.status_code != 200:
-        raise RuntimeError(f"Cohere error {ai_res.status_code}")
+AUDIO_CACHE = {}
 
-    reply_text = ai_res.json()["message"]["content"][0]["text"]
-    clean_text = re.sub(r'[^\w\s.,!?\'"-]', '', reply_text).strip()
-
+def synthesize_mp3(text):
     tts_res = requests.post(
         FISH_URL,
         headers={
@@ -49,7 +27,7 @@ def generate_verity_response(user_text, host_url):
             "model": "s2.1-pro-free"
         },
         json={
-            "text": clean_text,
+            "text": text,
             "reference_id": VERITY_VOICE_ID,
             "format": "wav",
             "sample_rate": 24000
@@ -69,15 +47,52 @@ def generate_verity_response(user_text, host_url):
     encoder.set_in_sample_rate(sample_rate)
     encoder.set_channels(channels)
     encoder.set_quality(7)
-    mp3_bytes = bytes(encoder.encode(pcm_data) + encoder.flush())
+    return bytes(encoder.encode(pcm_data) + encoder.flush())
 
-    b64_audio = base64.urlsafe_b64encode(mp3_bytes).decode("ascii")
-    return f'<speak><audio src="{host_url}api/play?d={b64_audio}"/></speak>'
+def generate_verity_response(user_text, host_url):
+    ai_res = requests.post(
+        COHERE_URL,
+        headers={
+            "Authorization": f"Bearer {COHERE_API_KEY}",
+            "Content-Type": "application/json"
+        },
+        json={
+            "model": "command-a-03-2025",
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "You are Verity, the cheerful yet eerie yellow smiley-face AI entity. Reply in 1 short sentence (under 12 words) with plain words only and no emojis."
+                },
+                {"role": "user", "content": user_text}
+            ]
+        },
+        timeout=4
+    )
+    if ai_res.status_code != 200:
+        raise RuntimeError(f"Cohere error {ai_res.status_code}")
 
-@app.route("/api/play")
-def play_audio():
-    b64_data = request.args.get("d", "")
-    mp3_bytes = base64.urlsafe_b64decode(b64_data.encode("ascii"))
+    reply_text = ai_res.json()["message"]["content"][0]["text"]
+    clean_text = re.sub(r'[^\w\s.,!?\'"-]', '', reply_text).strip()
+
+    mp3_bytes = synthesize_mp3(clean_text)
+    clip_id = uuid.uuid4().hex[:10]
+    AUDIO_CACHE[clip_id] = mp3_bytes
+    with open(f"/tmp/{clip_id}.mp3", "wb") as f:
+        f.write(mp3_bytes)
+
+    encoded_fallback = requests.utils.quote(clean_text)
+    return f'<speak><audio src="{host_url}api/clip/{clip_id}.mp3?t={encoded_fallback}"/></speak>'
+
+@app.route("/api/clip/<clip_id>.mp3")
+def serve_clip(clip_id):
+    mp3_bytes = AUDIO_CACHE.get(clip_id)
+    if not mp3_bytes and os.path.exists(f"/tmp/{clip_id}.mp3"):
+        with open(f"/tmp/{clip_id}.mp3", "rb") as f:
+            mp3_bytes = f.read()
+    if not mp3_bytes:
+        fallback_text = request.args.get("t", "Hello friend.")
+        mp3_bytes = synthesize_mp3(fallback_text)
+
     return mp3_bytes, 200, {
         "Content-Type": "audio/mpeg",
         "Content-Length": str(len(mp3_bytes)),
@@ -126,3 +141,5 @@ def invoke_skill(path):
         return alexa_response(generate_verity_response("Say a short, creepy-cheerful hello to the user.", host_url))
     except Exception as e:
         return alexa_response(f"<speak>Debug error: {str(e)}</speak>", end_session=True)
+
+
