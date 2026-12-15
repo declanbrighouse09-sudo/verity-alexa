@@ -1,8 +1,11 @@
 import os
 import re
+import subprocess
 import requests
+import static_ffmpeg
 from flask import Flask, request, jsonify
 
+static_ffmpeg.add_paths()
 app = Flask(__name__)
 
 FISH_API_KEY = "sk-fish-b0wOVZL3J9E0z9YTOTLggRAXhJKdEI4RZgqJUO7yUBq02MYX9"
@@ -60,9 +63,18 @@ def speak_audio():
     )
     if tts_res.status_code != 200:
         return f"Fish error {tts_res.status_code}: {tts_res.text}", tts_res.status_code
-    return tts_res.content, 200, {
+
+    proc = subprocess.run(
+        ["ffmpeg", "-i", "pipe:0", "-ar", "24000", "-ab", "48k", "-ac", "1", "-f", "mp3", "pipe:1"],
+        input=tts_res.content,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL
+    )
+    mp3_bytes = proc.stdout if proc.returncode == 0 and len(proc.stdout) > 500 else tts_res.content
+
+    return mp3_bytes, 200, {
         "Content-Type": "audio/mpeg",
-        "Content-Length": str(len(tts_res.content)),
+        "Content-Length": str(len(mp3_bytes)),
         "Cache-Control": "public, max-age=3600"
     }
 
@@ -107,3 +119,4 @@ def invoke_skill(path):
         return alexa_response(generate_verity_response("Say a short, creepy-cheerful hello to the user.", host_url))
     except Exception as e:
         return alexa_response(f"<speak>Debug error: {str(e)}</speak>", end_session=True)
+
