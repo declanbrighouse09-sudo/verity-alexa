@@ -47,7 +47,7 @@ def speak_audio():
         headers={
             "Authorization": f"Bearer {FISH_API_KEY}",
             "Content-Type": "application/json",
-            "model": "s1"
+            "model": "s2.1-pro-free"
         },
         json={
             "text": text,
@@ -60,7 +60,11 @@ def speak_audio():
     )
     if tts_res.status_code != 200:
         return f"Fish error {tts_res.status_code}: {tts_res.text}", tts_res.status_code
-    return tts_res.content, 200, {"Content-Type": "audio/mpeg"}
+    return tts_res.content, 200, {
+        "Content-Type": "audio/mpeg",
+        "Content-Length": str(len(tts_res.content)),
+        "Cache-Control": "public, max-age=3600"
+    }
 
 def alexa_response(ssml_text, end_session=False):
     return jsonify({
