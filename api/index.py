@@ -54,7 +54,7 @@ def speak_audio():
             "reference_id": VERITY_VOICE_ID,
             "format": "mp3",
             "mp3_bitrate": 48,
-            "sample_rate": 24000
+            "sample_rate": 32000
         },
         timeout=8
     )
