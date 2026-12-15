@@ -1,8 +1,9 @@
 import os
 import re
-import subprocess
+import io
+import wave
 import requests
-import imageio_ffmpeg
+import lameenc
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
@@ -54,25 +55,27 @@ def speak_audio():
         json={
             "text": text,
             "reference_id": VERITY_VOICE_ID,
-            "format": "mp3",
-            "mp3_bitrate": 48,
-            "sample_rate": 32000
+            "format": "wav",
+            "sample_rate": 24000
         },
         timeout=8
     )
     if tts_res.status_code != 200:
         return f"Fish error {tts_res.status_code}: {tts_res.text}", tts_res.status_code
 
-    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-    proc = subprocess.run(
-        [ffmpeg_exe, "-i", "pipe:0", "-ar", "24000", "-ab", "48k", "-ac", "1", "-f", "mp3", "pipe:1"],
-        input=tts_res.content,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL
-    )
-    mp3_bytes = proc.stdout if proc.returncode == 0 and len(proc.stdout) > 500 else tts_res.content
+    with wave.open(io.BytesIO(tts_res.content), "rb") as wf:
+        channels = wf.getnchannels()
+        sample_rate = wf.getframerate()
+        pcm_data = wf.readframes(wf.getnframes())
 
-    return mp3_bytes, 200, {
+    encoder = lameenc.Encoder()
+    encoder.set_bit_rate(48)
+    encoder.set_in_sample_rate(sample_rate)
+    encoder.set_channels(channels)
+    encoder.set_quality(5)
+    mp3_bytes = encoder.encode(pcm_data) + encoder.flush()
+
+    return bytes(mp3_bytes), 200, {
         "Content-Type": "audio/mpeg",
         "Content-Length": str(len(mp3_bytes)),
         "Cache-Control": "public, max-age=3600"
