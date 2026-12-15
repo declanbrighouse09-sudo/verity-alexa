@@ -1,4 +1,5 @@
 import os
+import re
 import requests
 from flask import Flask, request, jsonify
 
@@ -11,7 +12,7 @@ COHERE_API_KEY = "Ag3UU8RdfEnnplBjjqhuLZnMHkiu3iAu6YcIN2dh"
 COHERE_URL = "".join(["https://", "api.", "cohere.", "com/v2/chat"])
 FISH_URL = "".join(["https://", "api.", "fish.", "audio/v1/tts"])
 
-def generate_verity_audio(user_text, host_url):
+def generate_verity_response(user_text, host_url):
     ai_res = requests.post(
         COHERE_URL,
         headers={
@@ -23,7 +24,7 @@ def generate_verity_audio(user_text, host_url):
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are Verity, the cheerful yet eerie yellow smiley-face AI entity. Reply in 1 or 2 short sentences."
+                    "content": "You are Verity, the cheerful yet eerie yellow smiley-face AI entity. Reply in 1 short sentence with plain words only and no emojis."
                 },
                 {"role": "user", "content": user_text}
             ]
@@ -34,18 +35,19 @@ def generate_verity_audio(user_text, host_url):
         raise RuntimeError(f"Cohere error {ai_res.status_code}")
 
     reply_text = ai_res.json()["message"]["content"][0]["text"]
-    encoded_text = requests.utils.quote(reply_text)
-    return f"{host_url}api/speak?text={encoded_text}"
+    clean_text = re.sub(r'[^\w\s.,!?\'"-]', '', reply_text).strip()
+    encoded_text = requests.utils.quote(clean_text)
+    return f'<speak><audio src="{host_url}api/speak?text={encoded_text}"/></speak>'
 
 @app.route("/api/speak")
 def speak_audio():
-    text = request.args.get("text", "Hello")
+    text = request.args.get("text", "Hello friend.")
     tts_res = requests.post(
         FISH_URL,
         headers={
             "Authorization": f"Bearer {FISH_API_KEY}",
             "Content-Type": "application/json",
-            "model": "s3-pro-free"
+            "model": "s1"
         },
         json={
             "text": text,
@@ -56,6 +58,8 @@ def speak_audio():
         },
         timeout=8
     )
+    if tts_res.status_code != 200:
+        return f"Fish error {tts_res.status_code}: {tts_res.text}", tts_res.status_code
     return tts_res.content, 200, {"Content-Type": "audio/mpeg"}
 
 def alexa_response(ssml_text, end_session=False):
@@ -85,10 +89,6 @@ def invoke_skill(path):
         req_type = req.get("type")
         host_url = request.url_root.replace("http://", "https://")
 
-        if req_type == "LaunchRequest":
-            audio_url = generate_verity_audio("Say a short, creepy-cheerful hello to the user.", host_url)
-            return alexa_response(f'<speak><audio src="{audio_url}"/></speak>')
-
         if req_type == "IntentRequest":
             intent = req.get("intent", {})
             intent_name = intent.get("name")
@@ -97,10 +97,9 @@ def invoke_skill(path):
                 return alexa_response("<speak>Goodbye.</speak>", end_session=True)
 
             slots = intent.get("slots", {})
-            user_query = slots.get("query", {}).get("value") or "Hello"
-            audio_url = generate_verity_audio(user_query, host_url)
-            return alexa_response(f'<speak><audio src="{audio_url}"/></speak>')
+            user_query = slots.get("query", {}).get("value") or "Say something creepy and cheerful."
+            return alexa_response(generate_verity_response(user_query, host_url))
 
-        return alexa_response("<speak>Goodbye.</speak>", end_session=True)
+        return alexa_response(generate_verity_response("Say a short, creepy-cheerful hello to the user.", host_url))
     except Exception as e:
         return alexa_response(f"<speak>Debug error: {str(e)}</speak>", end_session=True)
